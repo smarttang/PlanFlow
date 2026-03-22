@@ -68,7 +68,6 @@
 工作台/
 ├── README.md                 # 本文件
 ├── docker-compose.yml        # 编排：mysql + backend + web + worker
-├── .cursorrules              # 版本管理规范
 │
 ├── backend/                  # Go Iris API
 │   ├── main.go
@@ -111,19 +110,11 @@
 │   ├── tests/
 │   └── Dockerfile
 │
-├── docs/
-│   ├── RELEASES.md           # Release 版本记录
-│   ├── TEST_CHECKLIST.md     # 完整测试清单
-│   └── TEST_REPORT_*.md      # 测试报告
-│
 ├── scripts/
 │   ├── init_db.sql
 │   ├── seed_rbac.sql         # RBAC 默认 admin 与权限
 │   └── test_api.sh
-│
-└── specification/
-    ├── Golang.md             # 后端开发规范
-    └── Rust.md               # Worker 开发规范
+
 ```
 
 ---
@@ -154,168 +145,7 @@ docker-compose up -d
 
 ---
 
-## 五、数据库设计
-
-### 5.1 RBAC 表
-
-| 表名 | 说明 | 关键字段 |
-|------|------|----------|
-| users | 用户 | name, email, password_enc, dept_id, status(1启用0禁用) |
-| departments | 部门 | parent_id, name |
-| roles | 角色 | code, name |
-| menus | 菜单 | parent_id, path, name, icon |
-| permissions | 权限 | menu_id, code(如 expectation:view), action |
-| user_roles | 用户-角色 | user_id, role_id |
-| role_permissions | 角色-权限 | role_id, permission_id |
-| role_data_scopes | 数据范围 | role_id, scope_type(all/dept/self) |
-| operation_logs | 操作审计 | user_id, action, resource, created_at |
-
-### 5.2 业务表
-
-| 表名 | 说明 | 关键字段 |
-|------|------|----------|
-| expectations | 期望清单 | title, description, project_name(非必填), user_id |
-| expectation_tasks | 期望子任务 | expectation_id, title, sort |
-| tasks | 执行任务 | title, plan_start_at, plan_end_at, project_name, status, user_id |
-| task_overdue_logs | 延期复盘 | task_id, reason_md, action(put_back/abandon) |
-| completed_tasks | 已完成 | 继承 task，增加 completed_at |
-| job_queue | Worker 任务 | type, payload, status |
-| system_config | 系统配置 | key, value(敏感项 AES 加密) |
-| daily_report_templates | 日报模板 | name, content_template |
-| daily_reports | 日报记录 | user_id, date, content |
-
-### 5.3 权限码与模块
-
-| 权限码 | 模块 |
-|--------|------|
-| expectation:view/create/edit/delete | 期望清单 |
-| task:view/create/edit/delete | 执行任务 |
-| completed:view | 已完成 |
-| user:view/create/edit/delete | 用户管理 |
-| role:view/create/edit/delete | 角色管理 |
-| permission:view/edit | 权限管理 |
-| menu:view/edit | 菜单管理 |
-| department:view/edit | 部门管理 |
-| system:settings | 系统设置 |
-| report:project_hours | 项目工时统计 |
-
----
-
-## 六、API 设计
-
-### 6.1 基础路径
-
-- 前缀：`/api/v1`
-- 认证：`Authorization: Bearer <token>`
-- 响应格式：`{ code, message, data, timestamp }`
-
-### 6.2 主要接口
-
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | /auth/login | 登录 |
-| GET | /auth/permissions | 当前用户权限 |
-| GET | /auth/menus | 当前用户菜单 |
-| CRUD | /expectations | 期望清单 |
-| CRUD | /tasks | 执行任务 |
-| POST | /tasks/:id/overdue-retrospect | 延期复盘 |
-| GET | /completed | 已完成 |
-| CRUD | /users | 用户管理 |
-| POST | /users/:id/disable | 禁用用户 |
-| CRUD | /roles | 角色管理 |
-| GET | /report/project-hours | 项目工时统计 |
-| GET/PUT | /system-config | 系统配置 |
-
-详细接口见 Backend 代码与 `docs/`。
-
----
-
-## 七、Worker 任务类型
-
-| 类型 | 说明 | 触发 |
-|------|------|------|
-| daily_reminder | 今日任务邮件提醒 | 每日早晨定时 |
-| status_reminder | 任务状态更新提醒 | 定期 |
-| daily_summary | 当日完成 AI 总结，邮件发送 | 每日晚间 |
-| daily_report | 根据完成的任务 + 模板生成日报 | 每日 |
-
-Worker 从 Backend 拉取 `job_queue` 执行，SMTP 配置通过 Backend API 获取（解密后）。
-
----
-
-## 八、开发规范
-
-### 8.1 版本管理
-
-遵循 `.cursorrules`：语义化版本（X.Y.Z），任务拆分、迭代流程、Release 记录格式。
-
-### 8.2 完成标准
-
-- **编译通过**：Backend `go build`、Worker `cargo build`、Web `npm run build` 均需通过
-- **测试**：新增功能需有对应测试用例
-
-### 8.3 日志
-
-- Backend：保留完整请求/响应日志，便于测试验证
-- 测试通过标准：后端日志与预期一致
-
-### 8.4 安全
-
-- 用户密码、SMTP 密码等：AES-256-GCM 对称加密存储
-- 加密密钥：系统设置中配置，不依赖环境变量（首启时需在系统设置中初始化）
-
----
-
-## 九、迭代实施顺序
-
-1. **Phase 1 - 基础**：MySQL、Go 骨架、docker-compose
-2. **Phase 2 - RBAC**：用户/角色/权限/菜单/部门、中间件、系统管理页面
-3. **Phase 3 - 业务**：期望、任务、已完成 API，与 RBAC 融合
-4. **Phase 4 - 前端**：工作台页面、路由守卫、v-permission
-5. **Phase 5 - Worker**：邮件、Ollama、日报
-6. **Phase 6 - 测试**：完整测试清单、自动化测试、报告
-7. **Phase 7 - 打磨**：FullCalendar、延期复盘、日报模板、项目工时
-
----
-
-## 十、接续开发指引
-
-### 10.1 快速定位
-
-- **后端业务逻辑**：`backend/modules/<模块名>/`
-- **前端页面**：`web/src/views/`
-- **API 封装**：`web/src/api/`
-- **Worker 任务**：`worker/src/jobs/`
-- **规范参考**：`specification/Golang.md`、`specification/Rust.md`
-
-### 10.2 添加新模块（后端）
-
-1. 在 `backend/modules/` 下新建目录，实现 model、dto、repository、service、controller、module
-2. 在 `main.go` 中注册模块
-3. 在 `scripts/seed_rbac.sql` 中补充权限点与菜单（若有）
-
-### 10.3 添加新页面（前端）
-
-1. 在 `web/src/views/` 新建 Vue 组件
-2. 在 `web/src/router/index.js` 添加路由，设置 `meta.permission`
-3. 在 `web/src/api/` 添加对应 API 封装
-4. 在 MainLayout 侧边栏增加菜单项（或由权限菜单接口动态下发）
-
-### 10.4 添加 Worker 任务
-
-1. 在 `worker/src/jobs/` 实现任务逻辑
-2. Backend 在适当时机写入 `job_queue`
-3. Worker 轮询并执行，更新任务状态
-
-### 10.5 测试
-
-- 运行 `docs/TEST_CHECKLIST.md` 中用例
-- 输出 `docs/TEST_REPORT_YYYYMMDD.md`
-- 检查 Backend 日志与预期一致
-
----
-
-## 十一、常见问题
+## 五、常见问题
 
 **Q: 邮件发不出去？**  
 A: 检查系统设置中的 SMTP 配置，确认加密密钥已配置。
@@ -329,9 +159,3 @@ A: 首次启动后查看 `docker-compose logs backend`，会输出随机生成�
 **Q: 数据库损坏如何重置？**  
 A: `docker-compose down -v && docker-compose up -d`，会清空卷并重新初始化（数据丢失）。
 
----
-
-## 十二、许可证与贡献
-
-- 本项目为工作台内部使用
-- 贡献与迭代请遵循 `.cursorrules` 中的版本管理规范
